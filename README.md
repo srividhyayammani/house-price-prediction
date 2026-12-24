@@ -30,7 +30,7 @@ A regression project that trains a Linear Regression model on the California hou
 
 ```bash
 python -m venv .venv
-# Windows: .venv\\Scripts\\activate
+# Windows: .venv\Scripts\activate
 # macOS/Linux: source .venv/bin/activate
 python -m pip install -r requirements.txt
 python train_model.py
