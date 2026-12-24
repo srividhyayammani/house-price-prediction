@@ -61,3 +61,14 @@ def test_training_returns_baseline_and_model_metrics(sample_housing_data):
 def test_training_rejects_too_few_rows(sample_housing_data):
     with pytest.raises(ValueError, match="At least five valid rows"):
         train_and_evaluate(sample_housing_data.head(4))
+
+
+
+def test_returned_model_is_refitted_on_all_valid_rows(sample_housing_data):
+    model, _ = train_and_evaluate(sample_housing_data)
+    X, y, _, _ = prepare_dataset(sample_housing_data)
+    # The final artifact must be fitted with the complete labelled dataset.
+    fitted_preprocessor = model.named_steps["preprocessing"]
+    numeric_pipeline = fitted_preprocessor.named_transformers_["numeric"]
+    expected_median = X["median_income"].median()
+    assert numeric_pipeline.named_steps["imputer"].statistics_[0] == pytest.approx(expected_median)
