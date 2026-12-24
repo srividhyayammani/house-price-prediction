@@ -5,6 +5,7 @@ import joblib
 import numpy as np
 import pandas as pd
 from sklearn.compose import ColumnTransformer
+from sklearn.dummy import DummyRegressor
 from sklearn.impute import SimpleImputer
 from sklearn.linear_model import LinearRegression
 from sklearn.metrics import mean_absolute_error, mean_squared_error, r2_score
@@ -18,53 +19,93 @@ MODEL_PATH = ROOT / "house_price_model.joblib"
 TARGET = "median_house_value"
 
 
+def build_model(numeric_features, categorical_features):
+    """Build preprocessing + regression as one leakage-safe sklearn pipeline."""
+    transformers = []
+    if numeric_features:
+        numeric_pipeline = Pipeline([
+            ("imputer", SimpleImputer(strategy="median")),
+            ("scaler", StandardScaler()),
+        ])
+        transformers.append(("numeric", numeric_pipeline, numeric_features))
+
+    if categorical_features:
+        categorical_pipeline = Pipeline([
+            ("imputer", SimpleImputer(strategy="most_frequent")),
+            ("onehot", OneHotEncoder(handle_unknown="ignore")),
+        ])
+        transformers.append(("categorical", categorical_pipeline, categorical_features))
+
+    if not transformers:
+        raise ValueError("Dataset must contain at least one usable feature column.")
+
+    preprocessing = ColumnTransformer(transformers)
+    return Pipeline([
+        ("preprocessing", preprocessing),
+        ("regressor", LinearRegression()),
+    ])
+
+
+def prepare_dataset(data):
+    """Validate target and split predictors by their original data types."""
+    if TARGET not in data.columns:
+        raise ValueError(f"Dataset must contain target column '{TARGET}'.")
+
+    clean = data.copy()
+    clean[TARGET] = pd.to_numeric(clean[TARGET], errors="coerce")
+    clean = clean.dropna(subset=[TARGET])
+    if clean.empty:
+        raise ValueError(f"Target column '{TARGET}' has no valid numeric values.")
+
+    X = clean.drop(columns=[TARGET])
+    y = clean[TARGET]
+    numeric_features = X.select_dtypes(include=["number"]).columns.tolist()
+    categorical_features = X.select_dtypes(exclude=["number"]).columns.tolist()
+    return X, y, numeric_features, categorical_features
+
+
+def evaluate_regression(y_true, predictions):
+    """Return commonly used regression metrics."""
+    return {
+        "mae": float(mean_absolute_error(y_true, predictions)),
+        "rmse": float(np.sqrt(mean_squared_error(y_true, predictions))),
+        "r2": float(r2_score(y_true, predictions)),
+    }
+
+
+def train_and_evaluate(data):
+    """Fit a baseline and a preprocessing/model pipeline on a held-out split."""
+    X, y, numeric_features, categorical_features = prepare_dataset(data)
+    if len(X) < 5:
+        raise ValueError("At least five valid rows are required for a train/test split.")
+
+    X_train, X_test, y_train, y_test = train_test_split(
+        X, y, test_size=0.2, random_state=42
+    )
+
+    baseline = DummyRegressor(strategy="median")
+    baseline.fit(X_train, y_train)
+    baseline_metrics = evaluate_regression(y_test, baseline.predict(X_test))
+
+    model = build_model(numeric_features, categorical_features)
+    model.fit(X_train, y_train)
+    model_metrics = evaluate_regression(y_test, model.predict(X_test))
+    return model, {"baseline": baseline_metrics, "model": model_metrics}
+
+
 def main() -> None:
     if not DATA_PATH.exists():
         raise FileNotFoundError(f"Dataset not found: {DATA_PATH}")
 
     data = pd.read_csv(DATA_PATH)
-    if TARGET not in data.columns:
-        raise ValueError(f"Dataset must contain target column '{TARGET}'.")
+    model, metrics = train_and_evaluate(data)
 
-    data = data.dropna(subset=[TARGET]).copy()
-    X = data.drop(columns=[TARGET])
-    y = pd.to_numeric(data[TARGET], errors="coerce")
-    valid = y.notna()
-    X, y = X.loc[valid], y.loc[valid]
-
-    numeric_features = X.select_dtypes(include=["number"]).columns.tolist()
-    categorical_features = X.select_dtypes(exclude=["number"]).columns.tolist()
-
-    numeric_pipeline = Pipeline([
-        ("imputer", SimpleImputer(strategy="median")),
-        ("scaler", StandardScaler()),
-    ])
-    categorical_pipeline = Pipeline([
-        ("imputer", SimpleImputer(strategy="most_frequent")),
-        ("onehot", OneHotEncoder(handle_unknown="ignore")),
-    ])
-    preprocessing = ColumnTransformer([
-        ("numeric", numeric_pipeline, numeric_features),
-        ("categorical", categorical_pipeline, categorical_features),
-    ])
-
-    model = Pipeline([
-        ("preprocessing", preprocessing),
-        ("regressor", LinearRegression()),
-    ])
-
-    X_train, X_test, y_train, y_test = train_test_split(
-        X, y, test_size=0.2, random_state=42
-    )
-    model.fit(X_train, y_train)
-    predictions = model.predict(X_test)
-
-    mae = mean_absolute_error(y_test, predictions)
-    rmse = np.sqrt(mean_squared_error(y_test, predictions))
-    r2 = r2_score(y_test, predictions)
-    print(f"Test MAE: {mae:,.2f}")
-    print(f"Test RMSE: {rmse:,.2f}")
-    print(f"Test R²: {r2:.4f}")
+    print("Median baseline (held-out test set)")
+    for name, value in metrics["baseline"].items():
+        print(f"  {name.upper()}: {value:,.4f}")
+    print("Linear Regression pipeline (held-out test set)")
+    for name, value in metrics["model"].items():
+        print(f"  {name.upper()}: {value:,.4f}")
 
     joblib.dump(model, MODEL_PATH)
     print(f"Saved complete preprocessing + model pipeline to: {MODEL_PATH}")
