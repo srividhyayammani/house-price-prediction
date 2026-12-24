@@ -87,10 +87,15 @@ def train_and_evaluate(data):
     baseline.fit(X_train, y_train)
     baseline_metrics = evaluate_regression(y_test, baseline.predict(X_test))
 
-    model = build_model(numeric_features, categorical_features)
-    model.fit(X_train, y_train)
-    model_metrics = evaluate_regression(y_test, model.predict(X_test))
-    return model, {"baseline": baseline_metrics, "model": model_metrics}
+    evaluation_model = build_model(numeric_features, categorical_features)
+    evaluation_model.fit(X_train, y_train)
+    model_metrics = evaluate_regression(y_test, evaluation_model.predict(X_test))
+
+    # Keep the holdout metrics honest, then use all valid labelled rows for the
+    # final artifact that will serve predictions in the Streamlit app.
+    final_model = build_model(numeric_features, categorical_features)
+    final_model.fit(X, y)
+    return final_model, {"baseline": baseline_metrics, "model": model_metrics}
 
 
 def main() -> None:
